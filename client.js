@@ -1342,7 +1342,8 @@ window.__ModuleLoader__.load({
           // 沿用已有的一份；只有其它错误才继续往上抛。
           if (!/already has locale/i.test(String(error && error.message))) throw error
         }
-        const t = ctx.locale.bind('dshtrade')
+        // 这个插件的界面固定用中文，不跟随 DSH 的全局语言；避免切到英文时混合显示。
+        const t = (key) => ZH[key] ?? key
         layoutApi = ctx.layout || null
 
         // 交易台作为「主区域面板」：ctx.layout.selectPanel('dshtrade-desk') 切过去，

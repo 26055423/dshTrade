@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Tongpin local desk",
-    "description": "Connects directly to the broker through the bundled native MT5 gateway; sign in from the desk to view bars, positions and place orders. Trades and notes stay on this machine.",
+    "title": "同频本机交易台",
+    "description": "原生 MT5 直连券商：交易台内登录后查看 K 线、持仓并下单；成交和笔记只存本机，不依赖云端站点。",
     "detail": "docs/DETAIL.md"
   }
 }

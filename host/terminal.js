@@ -197,7 +197,8 @@ export class TerminalClient {
       return
     }
     if (this.state.phase === 'pairing' || this.state.phase === 'confirming') return
-    this.send({ type: 'ping' }, false)
+    // 原生网关的 ping 也要求携带 auth 字段；不认证会被判 AUTH_REQUIRED 并断开。
+    try { this.send({ type: 'ping' }) } catch {}
   }
 
   parseFrames() {
