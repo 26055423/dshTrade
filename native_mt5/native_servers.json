@@ -1,0 +1,15 @@
+{
+  "servers": [
+    {
+      "id": "easy-trading-online",
+      "label": "Easy Trading Online Ltd",
+      "server": "EasyTradingOnlineLtd-Server",
+      "host": "47.74.38.96",
+      "port": 443,
+      "profile": "native_profile.json",
+      "margin_mode": "hedging",
+      "account_currency": "USD",
+      "default_symbol": "XAUUSD"
+    }
+  ]
+}

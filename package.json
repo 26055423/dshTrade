@@ -1,9 +1,9 @@
 {
   "name": "@local/dshtrade",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "同频本机交易台：EA 直连、本地成交/K线、复盘笔记",
+  "description": "同频本机交易台：原生 MT5 直连、本地成交/K线、复盘笔记与加密 IM",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -18,7 +18,8 @@
     "locale/*.json",
     "docs",
     "icon.svg",
-    "relay"
+    "relay",
+    "native_mt5"
   ],
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },

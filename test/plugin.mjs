@@ -23,7 +23,7 @@ const ctx = {
   },
 }
 
-apply(ctx, { dataDir: dir, eaUrl: 'ws://127.0.0.1:1/ws', relayUrl: '' })
+apply(ctx, { dataDir: dir, wsUrl: 'ws://127.0.0.1:1/ws', nativeHttpUrl: 'http://127.0.0.1:1', nativeAutoStart: false, relayUrl: '' })
 await new Promise((resolve) => setTimeout(resolve, 300))
 
 assert.ok(routes.some((route) => route.path === '/dshtrade/api'), '注册了同源路由')

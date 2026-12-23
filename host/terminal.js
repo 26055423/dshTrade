@@ -1,17 +1,18 @@
 /**
- * 本机 EA 客户端。
+ * 本机原生 MT5 网关 WebSocket 客户端。
  *
- * 直连 SyncTrade EA 的回环 WebSocket（ws://127.0.0.1:18765/ws，子协议 tongpin-local.v1），
+ * 连接本机网关的回环 WebSocket（ws://127.0.0.1:18765/ws，子协议 tongpin-local.v1），
  * 自己实现 RFC6455 握手与帧，因为浏览器之外的原生 WebSocket 不能设置 Origin，
- * 而 EA 要求 Origin 精确匹配。所有数据只在本机进程里流转。
+ * 而原生网关要求 Origin 精确匹配。所有数据只在本机进程里流转。
  */
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { connect as netConnect } from 'node:net'
 
 const PROTOCOL = 'tongpin-local.v1'
 const TRADE_TFS = new Set(['1m', '5m', '15m', '30m', '1h', '4h', '1d'])
+const TOKEN_RE = /^[A-Za-z0-9_-]{32,128}$/
 
-export class EaClient {
+export class TerminalClient {
   constructor({ url, origin, symbol = 'XAUUSD', tf = '1m', store = null, log = () => {} }) {
     this.url = new URL(url)
     this.origin = origin
@@ -19,6 +20,7 @@ export class EaClient {
     this.tf = TRADE_TFS.has(tf) ? tf : '1m'
     this.store = store
     this.log = log
+    this.loginToken = ''
     this.state = {
       phase: 'disconnected',
       error: '',
@@ -74,8 +76,24 @@ export class EaClient {
     this.stopping = true
     clearTimeout(this.retry)
     this.retry = null
+    this.loginToken = ''
     this.destroy()
     this.patch({ phase: 'disconnected' })
+  }
+
+  /** 主动断开本机券商会话：撤销 WS 授权并关闭连接，随后重连等待重新登录。 */
+  disconnectFromBroker() {
+    this.loginToken = ''
+    try {
+      if (this.socketOpen && this.state.phase === 'connected') this.send({ type: 'disconnect' })
+    } catch {}
+    this.destroy()
+    this.token = ''
+    this.patch({ phase: 'disconnected', error: '', identity: null, account: null, positions: [], orders: [], tick: null })
+    if (!this.stopping) {
+      clearTimeout(this.retry)
+      this.retry = setTimeout(() => this.connect(), 300)
+    }
   }
 
   connect() {
@@ -108,7 +126,7 @@ export class EaClient {
     socket.on('data', (chunk) => this.receive(chunk))
     socket.on('error', (error) => {
       if (this.socket !== socket) return
-      this.fail('未能连接本机 EA：' + (error.code || error.message))
+      this.fail('未能连接本机原生 MT5 网关：' + (error.code || error.message))
     })
     socket.on('close', () => {
       if (this.socket !== socket) return
@@ -117,10 +135,10 @@ export class EaClient {
       const wasConnected = this.state.phase === 'connected'
       this.patch({
         phase: 'disconnected',
-        // 没进入 connected 就被关掉，最常见的原因是 EA 只保留一条连接，别的网页已经占着。
+        // 没进入 connected 就被关掉，最常见的原因是网关只保留一条连接，别的页面已经占着。
         error: wasConnected
-          ? '本机 EA 连接已断开，交易已停用；重新连接后请核对未完成指令。'
-          : (this.state.error || '本机 EA 在握手后立即关闭了连接：它同一时刻只接受一条连接，请先关掉已连着的网页（sync-trade.top）或让当前会话断开，再重试。'),
+          ? '本机原生 MT5 连接已断开，交易已停用；重新连接后请核对未完成指令。'
+          : (this.state.error || '本机原生 MT5 网关在握手后立即关闭了连接：它同一时刻只接受一条连接，请先断开已连着的页面（如旧站的 sync-trade.top 交易台），再重试。'),
         identity: null, account: null, positions: [], orders: [],
       })
       this.token = ''
@@ -162,7 +180,7 @@ export class EaClient {
       this.buffer = this.buffer.subarray(end + 4)
       const status = head.split('\r\n', 1)[0] || ''
       if (!/^HTTP\/1\.1 101/.test(status)) {
-        this.fail('EA 拒绝了本机连接：' + status)
+        this.fail('原生 MT5 网关拒绝了本机连接（请确认 --allowed-origin 包含当前 DSH 地址）：' + status)
         return
       }
       this.socketOpen = true
@@ -175,7 +193,7 @@ export class EaClient {
   heartbeat() {
     if (!this.socketOpen) return
     if (Date.now() - this.lastMessage > 15000) {
-      this.fail('EA 长时间无响应，已停止连接；请重新连接并核对指令结果。')
+      this.fail('原生 MT5 网关长时间无响应，已停止连接；请重新连接并核对指令结果。')
       return
     }
     if (this.state.phase === 'pairing' || this.state.phase === 'confirming') return
@@ -198,7 +216,7 @@ export class EaClient {
       } else if (length === 127) {
         if (this.buffer.length < 10) return
         const big = this.buffer.readBigUInt64BE(2)
-        if (big > 32n * 1024n * 1024n) { this.fail('EA 返回的数据过大'); return }
+        if (big > 32n * 1024n * 1024n) { this.fail('原生 MT5 网关返回的数据过大'); return }
         length = Number(big)
         offset = 10
       }
@@ -244,14 +262,23 @@ export class EaClient {
     if (text.length > 1024 * 1024) return
     this.lastMessage = Date.now()
     let message
-    try { message = JSON.parse(text) } catch { this.patch({ error: 'EA 返回了无法识别的数据，请核对 EA 版本。' }); return }
+    try { message = JSON.parse(text) } catch { this.patch({ error: '原生 MT5 网关返回了无法识别的数据。' }); return }
     this.onMessage(message)
   }
 
   onMessage(message) {
     const type = message && message.type
     if (type === 'hello') {
-      this.patch({ phase: 'pairing', error: '' })
+      if (this.loginToken) {
+        try {
+          this.send({ type: 'pair', token: this.loginToken }, false)
+          this.patch({ phase: 'confirming', error: '' })
+        } catch (error) {
+          this.patch({ phase: 'pairing', error: '' })
+        }
+      } else {
+        this.patch({ phase: 'pairing', error: '' })
+      }
       return
     }
     if (type === 'pair_pending') {
@@ -321,7 +348,7 @@ export class EaClient {
         this.finishHistory(String(message.error || code))
         return
       }
-      this.patch({ error: String(message.error || message.code || 'EA 返回错误') })
+      this.patch({ error: String(message.error || message.code || '原生 MT5 网关返回错误') })
     }
   }
 
@@ -330,7 +357,7 @@ export class EaClient {
    * 这里一路取到没有下一页为止，原始 deal 落库后再重建「已平仓交易」。
    */
   requestHistory({ from, to, limit = 100 } = {}) {
-    if (!this.socketOpen || !this.state.identity) throw new Error('本机 EA 未连接，无法同步历史')
+    if (!this.socketOpen || !this.state.identity) throw new Error('本机原生 MT5 未连接，无法同步历史')
     if (this.historyJob) throw new Error('历史同步已在进行中')
     const nowSec = Math.floor((Number(this.state.serverTimeMs) || Date.now()) / 1000)
     const fromSec = Math.trunc(Number(from) || nowSec - 90 * 86400)
@@ -402,11 +429,16 @@ export class EaClient {
     })
   }
 
-  pair(code) {
-    if (this.state.phase !== 'pairing' && this.state.phase !== 'confirming') throw new Error('EA 还未就绪，请等待连接成功')
-    if (!/^\d{8}$/.test(String(code || ''))) throw new Error('请输入 EA 图表显示的 8 位配对码')
-    this.send({ type: 'pair', code: String(code) }, false)
-    this.patch({ phase: 'confirming', error: '' })
+  /** 用 18910 登录会话令牌自动配对；WS 尚未就绪时先记下，收到 hello 后自动发送。 */
+  pairWithToken(token) {
+    const value = String(token || '')
+    if (!TOKEN_RE.test(value)) throw new Error('券商登录会话无效，请在交易台重新登录券商')
+    if (this.state.phase === 'connected') return
+    this.loginToken = value
+    if (this.state.phase === 'pairing' || this.state.phase === 'confirming') {
+      this.send({ type: 'pair', token: value }, false)
+      this.patch({ phase: 'confirming', error: '' })
+    }
   }
 
   requestBars(tf, limit = 500) {
@@ -420,7 +452,7 @@ export class EaClient {
    */
   command(payload, timeoutMs = 8000) {
     if (!this.socketOpen || !this.state.identity || !this.token) {
-      return Promise.resolve({ command_id: String(payload?.command_id || ''), action: payload?.action, state: 'rejected', ok: false, error: '请先完成本机配对' })
+      return Promise.resolve({ command_id: String(payload?.command_id || ''), action: payload?.action, state: 'rejected', ok: false, error: '请先登录券商并连接原生 MT5' })
     }
     const id = String(payload.command_id || randomUUID())
     const action = String(payload.action || '')
@@ -432,7 +464,7 @@ export class EaClient {
       const timer = setTimeout(() => {
         this.pending.delete(id)
         try { this.store?.logCommand({ id, action, payload, state: 'uncertain' }) } catch {}
-        resolve({ command_id: id, action, state: 'uncertain', ok: false, error: 'EA 未在时限内返回结果，执行状态未知；不会自动重发。' })
+        resolve({ command_id: id, action, state: 'uncertain', ok: false, error: '原生 MT5 未在时限内返回结果，执行状态未知；不会自动重发。' })
       }, timeoutMs)
       this.pending.set(id, { resolve, timer, action, payload })
       try {
@@ -456,12 +488,12 @@ export class EaClient {
 
   auth() {
     const id = this.state.identity
-    if (!id || !this.token) throw new Error('请先完成本机配对')
+    if (!id || !this.token) throw new Error('请先登录券商并连接原生 MT5')
     return { token: this.token, account_id: id.account_id, server: id.server, epoch: id.epoch }
   }
 
   send(message, authenticate = true) {
-    if (!this.socketOpen || !this.socket) throw new Error('本机 EA 未连接')
+    if (!this.socketOpen || !this.socket) throw new Error('本机原生 MT5 网关未连接')
     const body = authenticate ? { ...message, ...this.auth() } : message
     this.frame(0x1, Buffer.from(JSON.stringify(body)))
   }
@@ -503,6 +535,7 @@ function identityOf(message) {
     read_only: message.read_only !== false,
     trade_enabled: message.trade_enabled === true,
     capabilities: Array.isArray(message.capabilities) ? message.capabilities : [],
+    features: Array.isArray(message.features) ? message.features : [],
   }
 }
 

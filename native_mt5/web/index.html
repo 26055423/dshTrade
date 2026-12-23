@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>原生 MT5 登录</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="page-head">
+      <h1>原生 MT5 登录</h1>
+      <p>直接连接券商的原生 MT5 接入地址，不经过 MT5 终端或 EA。服务器由后台映射；账号和密码只用于本次登录，不会写入磁盘或日志。</p>
+      <p>推荐直接在交易台点「连接 MT5」登录券商，不需要跳转到本页，也不需要配对码。本页保留为备用登录/排错入口。</p>
+    </header>
+
+    <section id="loginCard" class="card" aria-labelledby="loginTitle">
+      <h2 id="loginTitle">连接真实券商账号</h2>
+      <form id="loginForm" autocomplete="off" novalidate>
+        <label for="server">服务器</label>
+        <select id="server" name="serverId" required></select>
+        <p id="serverHint" class="hint">正在读取服务器映射…</p>
+
+        <label for="login">账号（MT5 登录号）</label>
+        <input id="login" name="login" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="20" autocomplete="off" placeholder="纯数字 MT5 登录号" required>
+        <p class="hint">这里填 MT5 的数字登录号，不是昵称或邮箱。</p>
+
+        <div class="label-row">
+          <label for="password">密码</label>
+          <label class="check"><input id="showPassword" type="checkbox"> 显示密码</label>
+        </div>
+        <input id="password" name="password" type="password" maxlength="512" autocomplete="off" required>
+
+        <button id="connectBtn" class="primary" type="submit">连接券商</button>
+        <p id="formStatus" class="status" role="status" aria-live="polite"></p>
+        <p id="formError" class="error" role="alert" hidden></p>
+      </form>
+    </section>
+
+    <section id="accountCard" class="card" aria-labelledby="sessionTitle" hidden>
+      <div class="card-head">
+        <div>
+          <h2 id="sessionTitle">已连接</h2>
+          <p id="sessionMeta" class="hint"></p>
+        </div>
+        <div class="actions">
+          <button id="refreshBtn" type="button">刷新</button>
+          <button id="disconnectBtn" type="button" class="danger">断开</button>
+        </div>
+      </div>
+
+      <p id="sessionError" class="error" role="alert" hidden></p>
+      <p id="sessionStatus" class="status" role="status" aria-live="polite"></p>
+
+      <section id="pairingCard" class="pairing" aria-labelledby="pairingTitle" hidden>
+        <div class="pairing-head">
+          <h3 id="pairingTitle">图表配对</h3>
+          <span id="pairingBadge" class="pairing-badge"></span>
+        </div>
+        <p id="pairingHint" class="hint"></p>
+        <div id="pairingCodeWrap" class="pairing-code-wrap">
+          <code id="pairingCode" class="pairing-code" aria-label="8 位配对码"></code>
+          <span id="pairingCountdown" class="pairing-countdown"></span>
+        </div>
+        <p class="hint">在本地交易台“连接 MT5”里输入这 8 位配对码。配对码只存在于本次登录会话的内存中，不写入磁盘。</p>
+      </section>
+
+      <div id="summary" class="summary" aria-label="账户摘要"></div>
+
+      <h3>持仓</h3>
+      <div id="positions" class="table-wrap"></div>
+
+      <h3>挂单</h3>
+      <div id="orders" class="table-wrap"></div>
+
+      <p class="hint">每 2 秒刷新账户、持仓和挂单。当前页面只读取账户，不会下单。</p>
+    </section>
+
+    <footer class="foot">
+      <p>凭据只保存在本次页面的内存中，刷新或断开后需要重新输入。不会修改 MT5 终端或 EA 的连接。</p>
+    </footer>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>

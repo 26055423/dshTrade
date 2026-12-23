@@ -1,16 +1,16 @@
 /**
  * 同源 HTTP 路由：浏览器只和 DSH 自己的地址说话，不跨域、不带 Cookie。
- * 数据全部来自本机 EA 客户端与本地 SQLite。
+ * 数据全部来自本机原生 MT5 网关与本地 SQLite。
  */
 const PREFIX = '/dshtrade/api'
 const MAX_BODY = 64 * 1024
 
-export function registerRoutes(ctx, { store, ea, identity, im, log = () => {} }) {
+export function registerRoutes(ctx, { store, terminal, native, identity, im, log = () => {} }) {
   const origin = safeOrigin(ctx)
   ctx.effect(() => ctx.webServer.register({
     kind: 'prefix',
     path: PREFIX,
-    handler: (req, res) => handle(req, res, { store, ea, identity, im, origin, log }).catch((error) => {
+    handler: (req, res) => handle(req, res, { store, terminal, native, identity, im, origin, log }).catch((error) => {
       log('route failed', error)
       write(res, 500, { ok: false, error: '本机服务出错' })
     }),
@@ -33,18 +33,24 @@ async function handle(req, res, deps) {
 
   try {
     if (method === 'GET' && route === '/state') {
-      const state = deps.ea.snapshot()
+      const state = deps.terminal.snapshot()
       const { bars, ...rest } = state
       return write(res, 200, {
         ok: true,
-        ea: { ...rest, bars: Object.fromEntries(Object.entries(bars || {}).map(([tf, rows]) => [tf, rows.length])) },
+        terminal: { ...rest, bars: Object.fromEntries(Object.entries(bars || {}).map(([tf, rows]) => [tf, rows.length])) },
+        native: deps.native ? deps.native.view() : null,
         identity: deps.identity ? deps.identity.view() : null,
         im: deps.im ? deps.im.status() : null,
         counts: deps.store.counts(),
       })
     }
     if (method === 'GET' && route === '/health') {
-      return write(res, 200, { ok: true, phase: deps.ea.snapshot().phase, counts: deps.store.counts() })
+      return write(res, 200, { ok: true, phase: deps.terminal.snapshot().phase, native: deps.native ? deps.native.view() : null, counts: deps.store.counts() })
+    }
+    if (method === 'GET' && route === '/servers') {
+      if (!deps.native) throw httpError('原生 MT5 网关未配置', 409)
+      const servers = await deps.native.servers()
+      return write(res, 200, { ok: true, servers })
     }
     if (method === 'GET' && route === '/trades') {
       const q = url.searchParams
@@ -69,35 +75,47 @@ async function handle(req, res, deps) {
       return write(res, 200, { ok: true, notes: notesWithTrades(deps.store, Number(url.searchParams.get('limit') || 100)) })
     }
     if (method === 'GET' && route === '/history') {
-      return write(res, 200, { ok: true, history: deps.ea.snapshot().history || null })
+      return write(res, 200, { ok: true, history: deps.terminal.snapshot().history || null })
     }
     if (method === 'POST' && route === '/history') {
       const body = await readJson(req)
-      const state = deps.ea.snapshot()
-      if (state.phase !== 'connected') throw httpError('本机 EA 未连接', 409)
-      const range = deps.ea.requestHistory({ from: body.from, to: body.to, limit: body.limit })
-      return write(res, 200, { ok: true, range, history: deps.ea.snapshot().history })
+      const state = deps.terminal.snapshot()
+      if (state.phase !== 'connected') throw httpError('本机原生 MT5 未连接', 409)
+      const range = deps.terminal.requestHistory({ from: body.from, to: body.to, limit: body.limit })
+      return write(res, 200, { ok: true, range, history: deps.terminal.snapshot().history })
     }
     if (method === 'POST' && route === '/command') {
       const body = await readJson(req)
       const action = String(body.action || '')
       if (!TRADE_ACTIONS.has(action)) throw httpError('不支持的动作', 400)
-      const state = deps.ea.snapshot()
-      if (state.phase !== 'connected' || !state.identity) throw httpError('本机 EA 未连接', 409)
-      if (!state.identity.trade_enabled) throw httpError('EA 未开启交易', 403)
-      if (Array.isArray(state.identity.capabilities) && !state.identity.capabilities.includes(action)) throw httpError('EA 未开放该动作', 403)
+      const state = deps.terminal.snapshot()
+      if (state.phase !== 'connected' || !state.identity) throw httpError('本机原生 MT5 未连接', 409)
+      if (!state.identity.trade_enabled) throw httpError('原生 MT5 未开启交易', 403)
+      if (Array.isArray(state.identity.capabilities) && !state.identity.capabilities.includes(action)) throw httpError('原生 MT5 未开放该动作', 403)
       const payload = validateCommand(body, action, state.identity)
-      const result = await deps.ea.command(payload)
+      const result = await deps.terminal.command(payload)
       return write(res, 200, { ok: result.ok === true, result })
     }
-    if (method === 'POST' && route === '/pair') {
+    if (method === 'POST' && route === '/login') {
+      if (!deps.native) throw httpError('原生 MT5 网关未配置', 409)
       const body = await readJson(req)
-      deps.ea.pair(body.code)
+      const data = await deps.native.connect({ serverId: body.serverId, login: body.login, password: body.password })
+      try {
+        deps.terminal.pairWithToken(data.token)
+      } catch (error) {
+        await deps.native.disconnect()
+        throw error
+      }
+      return write(res, 200, { ok: true, session: publicSession(data.session) })
+    }
+    if (method === 'POST' && route === '/disconnect') {
+      deps.terminal.disconnectFromBroker()
+      if (deps.native) await deps.native.disconnect()
       return write(res, 200, { ok: true })
     }
     if (method === 'POST' && route === '/bars') {
       const body = await readJson(req)
-      deps.ea.requestBars(String(body.tf || '1m'), Number(body.limit || 500))
+      deps.terminal.requestBars(String(body.tf || '1m'), Number(body.limit || 500))
       return write(res, 200, { ok: true })
     }
     if (method === 'POST' && route === '/notes') {
@@ -147,6 +165,13 @@ async function handle(req, res, deps) {
 /** 笔记按单号挂上本地成交摘要：界面不用再多跑一次请求，也不会去猜没有的交易。 */
 function notesWithTrades(store, limit) {
   return store.notes(limit).map((note) => ({ ...note, trade: note.ticket ? store.trade(note.ticket) : null }))
+}
+
+/** 浏览器只看公开会话，配对码/内部令牌一律不出现。 */
+function publicSession(session) {
+  if (!session || typeof session !== 'object') return null
+  const { pairing, token, ...rest } = session
+  return rest
 }
 
 function trusted(req, origin) {
@@ -206,7 +231,7 @@ function ticket(value, label) {
   return text
 }
 
-/** 只放行协议允许的字段；EA 侧仍会做它自己的最终校验。 */
+/** 只放行协议允许的字段；原生 MT5 网关仍会做它自己的最终校验。 */
 function validateCommand(body, action, identity) {
   const payload = { action }
   if (body.command_id !== undefined) {

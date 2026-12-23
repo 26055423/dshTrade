@@ -1,0 +1,11 @@
+{
+  "client_build": 6182,
+  "server_build": 5830,
+  "environment": "0\tversion=6182\tcert_company=\tos_ver=Windows 11 build 22000\tcert_issuer=\tcomputer=DESKTOP\tdomain=\tcert_serial=\tfile=terminal64.exe\tos_id=10.0\tCS\t1\t0\t0\t",
+  "account": {
+    "login": 510715,
+    "mode": "real",
+    "server": "EasyTradingOnlineLtd-Server",
+    "read_only": true
+  }
+}

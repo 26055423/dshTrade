@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Tongpin local desk",
-    "description": "Connects directly to the local MT5 EA for account, positions and bars; trades and notes stay on this machine.",
+    "description": "Connects directly to the broker through the bundled native MT5 gateway; sign in from the desk to view bars, positions and place orders. Trades and notes stay on this machine.",
     "detail": "docs/DETAIL.md"
   }
 }

@@ -3,4 +3,8 @@ node_modules/
 *.db-wal
 *.db-shm
 .DS_Store
-ea/*.log
+__pycache__/
+*.pyc
+native_mt5/.env
+native_mt5/.venv/
+native_mt5/state/

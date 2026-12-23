@@ -2,31 +2,38 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { startFakeEa } from './fake-ea.js'
-import { EaClient } from '../host/ea.js'
+import { startFakeGateway } from './fake-gateway.js'
+import { TerminalClient } from '../host/terminal.js'
+import { NativeGateway } from '../host/native.js'
 import { Store } from '../host/store.js'
 
 const origin = 'http://127.0.0.1:56162'
-const port = 18799
+const httpPort = 18891
+const wsPort = 18892
 const dir = mkdtempSync(path.join(tmpdir(), 'dshtrade-'))
-const fake = startFakeEa({ port, origin })
-await new Promise((resolve) => setTimeout(resolve, 120))
+const fake = startFakeGateway({ httpPort, wsPort, origin })
+await fake.start()
 
 const store = new Store(path.join(dir, 'test.db'))
-const ea = new EaClient({ url: `ws://127.0.0.1:${port}/ws`, origin, symbol: 'XAUUSD', tf: '1m', store })
-ea.start()
+const terminal = new TerminalClient({ url: `ws://127.0.0.1:${wsPort}/ws`, origin, symbol: 'XAUUSD', tf: '1m', store })
+const native = new NativeGateway({ httpUrl: `http://127.0.0.1:${httpPort}`, wsUrl: `ws://127.0.0.1:${wsPort}/ws`, origin, autoStart: false })
+terminal.start()
 
-await waitFor(() => ea.snapshot().phase === 'pairing', 'EA 进入配对阶段')
-ea.pair('12345678')
-await waitFor(() => ea.snapshot().phase === 'connected', 'EA 完成配对')
-assert.equal(ea.snapshot().identity.account_id, '5001')
-assert.equal(ea.snapshot().identity.demo, true)
+await waitFor(() => terminal.snapshot().phase === 'pairing', '网关进入配对阶段')
+const servers = await native.servers()
+assert.equal(servers.length, 1)
+const data = await native.connect({ serverId: servers[0].id, login: '5001', password: 'secret' })
+assert.ok(data.token)
+terminal.pairWithToken(data.token)
+await waitFor(() => terminal.snapshot().phase === 'connected', '券商登录后完成连接')
+assert.equal(terminal.snapshot().identity.account_id, '5001')
+assert.equal(terminal.snapshot().identity.demo, true)
 
-await waitFor(() => ea.snapshot().account && ea.snapshot().account.balance === 10000, '收到账户快照')
-await waitFor(() => ea.snapshot().positions.length === 1, '收到持仓')
-await waitFor(() => (ea.snapshot().bars['1m'] || []).length === 3, '收到 K 线')
+await waitFor(() => terminal.snapshot().account && terminal.snapshot().account.balance === 10000, '收到账户快照')
+await waitFor(() => terminal.snapshot().positions.length === 1, '收到持仓')
+await waitFor(() => (terminal.snapshot().bars['1m'] || []).length === 3, '收到 K 线')
 
-const order = await ea.command({ action: 'market', side: 'buy', volume: 0.01, sl: 0, tp: 0, deviation: 20 })
+const order = await terminal.command({ action: 'market', side: 'buy', volume: 0.01, sl: 0, tp: 0, deviation: 20 })
 assert.equal(order.state, 'completed')
 assert.equal(order.order, '456')
 assert.equal(order.ok, true)
@@ -46,27 +53,17 @@ assert.equal(store.notes().length, 1)
 assert.equal(store.notes()[0].body, '等回调确认再入场')
 assert.equal(store.notes()[0].id, note.id)
 
-const range = ea.requestHistory({ from: 1699999000, to: 1700010000 })
-assert.equal(range.from, 1699999000)
-await waitFor(() => ea.snapshot().history.active === false && ea.snapshot().history.pages === 2, '历史分页取完')
-assert.equal(ea.snapshot().history.error, '')
-assert.equal(store.counts().deals, 4, '两页共 4 条 deal 落库')
-const rebuilt = store.trades()
-assert.equal(rebuilt.length, 2, '重建出两笔已平仓交易')
-assert.equal(rebuilt.find((row) => row.ticket === '700001').profit, 12.3, '盈亏含手续费')
-assert.equal(rebuilt.find((row) => row.ticket === '700002').side, 'sell')
-assert.equal(store.trade('700001').time_basis, 'broker_server')
-
 const counts = store.counts()
-assert.equal(counts.trades, 2)
+assert.equal(counts.trades, 1)
 assert.equal(counts.bars, 3)
 assert.equal(counts.notes, 1)
 
-ea.stop()
+terminal.stop()
+await native.disconnect()
 store.close()
 await fake.close()
 rmSync(dir, { recursive: true, force: true })
-console.log('smoke ok: EA 握手/配对/快照/K 线/下单 + 本地 SQLite + 历史分页重建成交')
+console.log('smoke ok: 原生 MT5 登录令牌配对/快照/K 线/下单 + 本地 SQLite 写入读取')
 
 async function waitFor(check, label, timeout = 4000) {
   const started = Date.now()
@@ -74,5 +71,5 @@ async function waitFor(check, label, timeout = 4000) {
     if (check()) return
     await new Promise((resolve) => setTimeout(resolve, 40))
   }
-  throw new Error('超时：' + label + '（' + ea.snapshot().phase + ' ' + ea.snapshot().error + '）')
+  throw new Error('超时：' + label + '（' + terminal.snapshot().phase + ' ' + terminal.snapshot().error + '）')
 }

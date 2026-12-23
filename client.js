@@ -79,9 +79,9 @@ window.__ModuleLoader__.load({
 
     const PHASES = {
       disconnected: ['未连接', 'idle'],
-      connecting: ['正在连接本机 EA', 'warn'],
-      pairing: ['等待配对码', 'warn'],
-      confirming: ['等待 EA 本地确认', 'warn'],
+      connecting: ['正在连接原生 MT5 网关', 'warn'],
+      pairing: ['等待券商登录', 'warn'],
+      confirming: ['正在连接券商', 'warn'],
       connected: ['已连接', 'success'],
       error: ['连接异常', 'error'],
     }
@@ -494,9 +494,6 @@ window.__ModuleLoader__.load({
       const [noteStatus, setNoteStatus] = useState('')
       const [trades, setTrades] = useState([])
       const [historyStatus, setHistoryStatus] = useState('')
-      const [pairCode, setPairCode] = useState('')
-      const [pairBusy, setPairBusy] = useState(false)
-      const [pairMessage, setPairMessage] = useState('')
 
       const loadTrades = () => call('/trades?limit=20').then((reply) => setTrades(reply.trades || [])).catch(() => {})
 
@@ -528,11 +525,12 @@ window.__ModuleLoader__.load({
 
       // 浮层模式由 deskOpen 控制；主区域模式由 layout.selectPanel 控制，必须照常渲染。
       if (!open && !inline) return null
-      const ea = (state && state.ea) || {}
-      const identity = ea.identity || null
-      const account = ea.account || null
-      const positions = ea.positions || []
-      const phase = ea.phase || 'disconnected'
+      const terminal = (state && state.terminal) || {}
+      const native = (state && state.native) || {}
+      const identity = terminal.identity || null
+      const account = terminal.account || null
+      const positions = terminal.positions || []
+      const phase = terminal.phase || 'disconnected'
       const phaseInfo = PHASES[phase] || PHASES.disconnected
 
       const closePosition = async (position) => {
@@ -590,7 +588,9 @@ window.__ModuleLoader__.load({
         return note.ticket ? '#' + note.ticket + ' · ' : ''
       }
 
+      const canHistory = Boolean(identity && (identity.features || []).includes('history'))
       const syncHistory = async () => {
+        if (!canHistory) { setHistoryStatus(t('historyUnavailable')); return }
         setHistoryStatus(t('syncingHistory'))
         try {
           await call('/history', { method: 'POST', body: JSON.stringify({}) })
@@ -610,24 +610,6 @@ window.__ModuleLoader__.load({
           refresh()
         } catch (cause) {
           setHistoryStatus(String(cause && cause.message ? cause.message : cause))
-        }
-      }
-
-      // 交易台里直接配对：EA 显示 8 位码期间，这里应该有输入框。
-      const pairNow = async (event) => {
-        if (event && event.preventDefault) event.preventDefault()
-        const code = pairCode.trim()
-        if (!/^\d{8}$/.test(code)) { setPairMessage(t('pairHint')); return }
-        setPairBusy(true)
-        setPairMessage('')
-        try {
-          await call('/pair', { method: 'POST', body: JSON.stringify({ code }) })
-          setPairCode('')
-          refresh()
-        } catch (cause) {
-          setPairMessage(String(cause && cause.message ? cause.message : cause))
-        } finally {
-          setPairBusy(false)
         }
       }
 
@@ -664,18 +646,6 @@ window.__ModuleLoader__.load({
             identity ? h('span', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)' } },
               identity.account_id + (identity.server ? ' @ ' + identity.server : '') + ' · ' + (identity.demo ? t('demo') : t('real'))) : null,
             h('div', { style: { flex: 1 } }),
-            phase === 'pairing' ? h('form', {
-              onSubmit: pairNow,
-              style: { display: 'flex', gap: 6, alignItems: 'center' },
-            },
-              h('input', {
-                value: pairCode, onChange: (event) => setPairCode(event.target.value), inputMode: 'numeric', maxLength: 8,
-                placeholder: t('codePlaceholder'), style: { ...inputStyle, width: 130, letterSpacing: 2, padding: '3px 8px' },
-              }),
-              h('button', { type: 'submit', disabled: pairBusy, style: { ...buttonStyle, padding: '3px 10px', background: 'var(--dsw-alias-brand-primary)', color: '#fff', borderColor: 'transparent', opacity: pairBusy ? 0.6 : 1 } },
-                pairBusy ? t('pairing') : t('pair'))) : null,
-            phase === 'confirming' ? h('span', { style: { fontSize: 11, color: 'var(--dsw-alias-state-warn-primary)' } }, t('confirmHint')) : null,
-            pairMessage ? h('span', { style: { fontSize: 11, color: 'var(--dsw-alias-state-warn-primary)' } }, pairMessage) : null,
             ['1m', '5m', '15m', '30m', '1h', '4h', '1d'].map((value) => h('button', {
               key: value, onClick: () => setTf(value),
               style: {
@@ -689,10 +659,10 @@ window.__ModuleLoader__.load({
 
           h('div', { style: { flex: 1, display: 'flex', minHeight: 0 } },
             h('div', { style: { flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0, padding: 10, gap: 6 } },
-              h(Chart, { bars, tf, positions, tick: ea.tick }),
+              h(Chart, { bars, tf, positions, tick: terminal.tick }),
               h('div', { style: { fontSize: 11, color: 'var(--dsw-alias-label-secondary)', display: 'flex', gap: 12 } },
                 h('span', null, t('bars') + ' ' + bars.length),
-                h('span', null, t('tick') + ' ' + (ea.tick ? ea.tick.bid + ' / ' + ea.tick.ask : '—')))),
+                h('span', null, t('tick') + ' ' + (terminal.tick ? terminal.tick.bid + ' / ' + terminal.tick.ask : '—')))),
             h('div', { style: { width: 320, borderLeft: '1px solid var(--dsw-alias-border-l1)', padding: 12, display: 'grid', gap: 10, alignContent: 'start', overflowY: 'auto' } },
               error ? h('div', { style: { fontSize: 11, color: 'var(--dsw-alias-state-error-primary)' } }, error) : null,
               account ? h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 } },
@@ -716,7 +686,10 @@ window.__ModuleLoader__.load({
 
               notice ? h('div', { style: { fontSize: 11, color: 'var(--dsw-alias-state-warn-primary)' } }, notice) : null,
 
-              h(Ticket, { t, identity, tick: ea.tick, onDone: refresh }),
+              phase !== 'connected' ? h(BrokerLogin, { t, onDone: refresh, compact: true }) : null,
+              native && native.error ? h('div', { style: { fontSize: 11, color: 'var(--dsw-alias-state-warn-primary)' } }, native.error) : null,
+
+              h(Ticket, { t, identity, tick: terminal.tick, onDone: refresh }),
 
               h('div', { style: { display: 'grid', gap: 6, padding: 10, borderRadius: 10, background: 'var(--dsw-alias-bg-layer-1)', border: '1px solid var(--dsw-alias-border-l1)' } },
                 h('div', { style: { fontSize: 12, fontWeight: 600 } }, t('shareCard')),
@@ -731,8 +704,8 @@ window.__ModuleLoader__.load({
                 h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
                   h('div', { style: { flex: 1, fontSize: 12, fontWeight: 600 } }, t('history')),
                   h('button', {
-                    type: 'button', onClick: syncHistory, disabled: !identity,
-                    style: { ...buttonStyle, padding: '1px 6px', fontSize: 10, opacity: identity ? 1 : 0.5 },
+                    type: 'button', onClick: syncHistory, disabled: !canHistory,
+                    style: { ...buttonStyle, padding: '1px 6px', fontSize: 10, opacity: canHistory ? 1 : 0.5 },
                   }, t('syncHistory'))),
                 trades.length ? h('div', { style: { display: 'grid', gap: 3 } },
                   trades.slice(0, 6).map((trade) => h('button', {
@@ -780,10 +753,10 @@ window.__ModuleLoader__.load({
     function DockStrip({ t }) {
       const open = useDeskOpen()
       const { state } = useLocalState(4000)
-      const ea = (state && state.ea) || {}
-      const phase = ea.phase || 'disconnected'
+      const terminal = (state && state.terminal) || {}
+      const phase = terminal.phase || 'disconnected'
       const phaseInfo = PHASES[phase] || PHASES.disconnected
-      const index = ea.identity ? ea.identity.account_id + ' · ' + (ea.identity.demo ? t('demo') : t('real')) : t('localOnly')
+      const index = terminal.identity ? terminal.identity.account_id + ' · ' + (terminal.identity.demo ? t('demo') : t('real')) : t('localOnly')
       const status = useDeskStatus()
       return h('div', { style: { display: 'flex', alignItems: 'center', gap: 10, padding: '3px 4px', fontSize: 11, color: 'var(--dsw-alias-label-secondary)' } },
         h('span', { style: { width: 6, height: 6, borderRadius: 999, background: toneColor(phaseInfo[1]) } }),
@@ -800,33 +773,88 @@ window.__ModuleLoader__.load({
       return h(Desk, { t })
     }
 
-    // ---- 设置页 ----
-    function Panel({ t, close }) {
-      const { state, error } = useLocalState(2000)
-      const [code, setCode] = useState('')
+    // ---- 券商登录（原生 MT5 网关 18910）----
+    function BrokerLogin({ t, onDone, compact = false }) {
+      const [servers, setServers] = useState([])
+      const [serverId, setServerId] = useState('')
+      const [login, setLogin] = useState('')
+      const [password, setPassword] = useState('')
       const [busy, setBusy] = useState(false)
-      const [pairError, setPairError] = useState('')
+      const [error, setError] = useState('')
+      const [notice, setNotice] = useState('')
 
-      const ea = (state && state.ea) || {}
-      const phase = ea.phase || 'disconnected'
-      const phaseInfo = PHASES[phase] || PHASES.disconnected
-      const identity = ea.identity || null
-      const account = ea.account || null
-      const positions = ea.positions || []
-      const counts = (state && state.counts) || {}
-      const friend = state && state.identity ? state.identity : null
+      useEffect(() => {
+        let alive = true
+        call('/servers').then((reply) => {
+          if (!alive) return
+          const rows = Array.isArray(reply.servers) ? reply.servers : []
+          setServers(rows)
+          setServerId((current) => current && rows.some((row) => row.id === current) ? current : (rows[0]?.id || ''))
+        }).catch((cause) => { if (alive) setError(String(cause?.message || cause)) })
+        return () => { alive = false }
+      }, [])
 
       const submit = async (event) => {
         event.preventDefault()
-        setBusy(true)
-        setPairError('')
+        if (busy) return
+        if (!serverId) { setError(t('pickServer')); return }
+        if (!/^\d+$/.test(login.trim())) { setError(t('badLogin')); return }
+        if (!password) { setError(t('needPassword')); return }
+        setBusy(true); setError(''); setNotice(t('loggingIn'))
         try {
-          await call('/pair', { method: 'POST', body: JSON.stringify({ code: code.trim() }) })
-          setCode('')
+          await call('/login', { method: 'POST', body: JSON.stringify({ serverId, login: login.trim(), password }) })
+          setPassword('')
+          setNotice(t('loggedIn'))
+          onDone && onDone()
         } catch (cause) {
-          setPairError(String(cause && cause.message ? cause.message : cause))
+          setPassword('')
+          setNotice('')
+          setError(String(cause?.message || cause))
         } finally {
           setBusy(false)
+        }
+      }
+
+      const labelStyle = { display: 'grid', gap: 4, fontSize: 11, color: 'var(--dsw-alias-label-secondary)' }
+      return h('form', { onSubmit: submit, style: { display: 'grid', gap: 8, padding: compact ? 10 : 12, borderRadius: 10, background: 'var(--dsw-alias-bg-layer-1)', border: '1px solid var(--dsw-alias-border-l1)' } },
+        h('div', { style: { fontSize: 12, fontWeight: 600 } }, t('loginTitle')),
+        h('div', { style: { fontSize: 11, color: 'var(--dsw-alias-label-secondary)', lineHeight: 1.5 } }, t('loginHint')),
+        h('label', { style: labelStyle }, t('server'),
+          h('select', { value: serverId, disabled: busy || !servers.length, onChange: (event) => setServerId(event.target.value), style: inputStyle },
+            servers.length
+              ? servers.map((server) => h('option', { key: server.id, value: server.id }, (server.label || server.server) + ' · ' + server.server))
+              : h('option', { value: '' }, t('loadingServers')))),
+        h('label', { style: labelStyle }, t('loginAccount'),
+          h('input', { value: login, onChange: (event) => setLogin(event.target.value.replace(/\D/g, '')), inputMode: 'numeric', autoComplete: 'off', placeholder: t('loginPlaceholder'), style: inputStyle })),
+        h('label', { style: labelStyle }, t('loginPassword'),
+          h('input', { type: 'password', value: password, onChange: (event) => setPassword(event.target.value), autoComplete: 'off', placeholder: t('passwordPlaceholder'), style: inputStyle })),
+        h('button', { type: 'submit', disabled: busy || !servers.length, style: { ...buttonStyle, background: 'var(--dsw-alias-brand-primary)', color: '#fff', borderColor: 'transparent', opacity: (busy || !servers.length) ? 0.6 : 1 } }, busy ? t('loggingIn') : t('loginSubmit')),
+        error ? h('div', { style: { fontSize: 11, color: 'var(--dsw-alias-state-error-primary)' } }, error) : null,
+        notice ? h('div', { style: { fontSize: 11, color: 'var(--dsw-alias-state-success-primary)' } }, notice) : null)
+    }
+
+    // ---- 设置页 ----
+    function Panel({ t, close }) {
+      const { state, error, refresh } = useLocalState(2000)
+      const [disconnecting, setDisconnecting] = useState(false)
+
+      const terminal = (state && state.terminal) || {}
+      const native = (state && state.native) || null
+      const phase = terminal.phase || 'disconnected'
+      const phaseInfo = PHASES[phase] || PHASES.disconnected
+      const identity = terminal.identity || null
+      const account = terminal.account || null
+      const positions = terminal.positions || []
+      const counts = (state && state.counts) || {}
+      const friend = state && state.identity ? state.identity : null
+
+      const disconnect = async () => {
+        setDisconnecting(true)
+        try {
+          await call('/disconnect', { method: 'POST', body: '{}' })
+          refresh()
+        } catch {} finally {
+          setDisconnecting(false)
         }
       }
 
@@ -839,17 +867,10 @@ window.__ModuleLoader__.load({
       if (error) children.push(h('div', { key: 'error', style: { fontSize: 12, color: 'var(--dsw-alias-state-error-primary)' } }, error))
       if (!state && !error) children.push(h('div', { key: 'loading', style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)' } }, t('loading')))
 
-      if (phase === 'pairing' || phase === 'confirming') {
-        children.push(h('form', { key: 'pair', onSubmit: submit, style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
-          h('input', {
-            value: code, onChange: (event) => setCode(event.target.value), inputMode: 'numeric', maxLength: 8,
-            placeholder: t('codePlaceholder'), style: { ...inputStyle, width: 150, letterSpacing: 2 },
-          }),
-          h('button', { type: 'submit', disabled: busy, style: { ...buttonStyle, background: 'var(--dsw-alias-brand-primary)', color: '#fff', borderColor: 'transparent', opacity: busy ? 0.6 : 1 } }, busy ? t('pairing') : t('pair'))))
-      }
-      if (pairError) children.push(h('div', { key: 'pairError', style: { fontSize: 12, color: 'var(--dsw-alias-state-error-primary)' } }, pairError))
-      if (phase === 'pairing') children.push(h('div', { key: 'pairHint', style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)' } }, t('pairHint')))
-      if (phase === 'confirming') children.push(h('div', { key: 'confirmHint', style: { fontSize: 12, color: 'var(--dsw-alias-state-warn-primary)' } }, t('confirmHint')))
+      if (phase !== 'connected') children.push(h(BrokerLogin, { key: 'login', t, onDone: refresh }))
+      if (native && native.error) children.push(h('div', { key: 'nativeError', style: { fontSize: 11, color: 'var(--dsw-alias-state-warn-primary)' } }, native.error))
+      if (phase === 'connected') children.push(h('div', { key: 'disconnect', style: { display: 'flex', gap: 8 } },
+        h('button', { type: 'button', onClick: disconnect, disabled: disconnecting, style: buttonStyle }, disconnecting ? t('disconnecting') : t('disconnect'))))
 
       if (identity) {
         children.push(h('div', { key: 'identity', style: { display: 'grid', gap: 4 } },
@@ -875,6 +896,11 @@ window.__ModuleLoader__.load({
       if (friend) {
         children.push(h('div', { key: 'friend', style: { display: 'grid', gap: 4 } },
           h(Row, { label: t('friendCode'), value: friend.friend_code })))
+      }
+
+      if (native && native.httpUrl) {
+        children.push(h('div', { key: 'nativePage', style: { fontSize: 11, color: 'var(--dsw-alias-label-secondary)' } },
+          h('a', { href: native.httpUrl + '/', target: '_blank', rel: 'noopener noreferrer', style: { color: 'var(--dsw-alias-brand-primary)' } }, t('openNativePage'))))
       }
 
       children.push(h('div', { key: 'openDesk', style: { display: 'flex', gap: 8 } },
@@ -1096,14 +1122,26 @@ window.__ModuleLoader__.load({
 
     const ZH = {
       title: '同频 · 本机交易台',
-      subtitle: '本机 EA 直连，数据留在本机',
+      subtitle: '原生 MT5 直连券商，数据留在本机',
       deskTitle: '同频交易台',
       loading: '正在读取本机状态…',
-      codePlaceholder: '8 位配对码',
-      pair: '配对',
-      pairing: '提交中…',
-      pairHint: '在 MT5 的 EA 图表上读取 8 位配对码，120 秒内有效。',
-      confirmHint: '请在 MT5 图表上核对来源与账户，点击「允许本次连接」。',
+      loginTitle: '登录券商（原生 MT5）',
+      loginHint: '直接在交易台登录券商账户，不需要配对码。密码只发送到本机原生 MT5 网关，不写入浏览器存储或日志，也不会保存。',
+      server: '券商服务器',
+      loadingServers: '正在读取本机券商映射…',
+      loginAccount: 'MT5 登录号',
+      loginPlaceholder: 'MT5 数字登录号',
+      loginPassword: '券商密码',
+      passwordPlaceholder: '券商密码',
+      loginSubmit: '登录并连接券商',
+      loggingIn: '登录并连接中…',
+      loggedIn: '原生 MT5 已连接',
+      badLogin: '请输入 MT5 数字登录号',
+      needPassword: '请输入券商密码',
+      pickServer: '请选择券商服务器',
+      disconnect: '断开并退出券商',
+      disconnecting: '正在断开…',
+      openNativePage: '打开备用登录页（18910）',
       account: '账户',
       mode: '账户类型',
       demo: '模拟',
@@ -1144,7 +1182,7 @@ window.__ModuleLoader__.load({
       submitting: '发送中…',
       cancel: '取消',
       result: '结果',
-      tradeDisabled: 'EA 未开启交易或未授权市价单，下单已禁用。',
+      tradeDisabled: '原生 MT5 未开启交易或未授权市价单，下单已禁用。',
       closePosition: '平仓',
       confirmClose: '确认平仓',
       bars: 'K线',
@@ -1182,21 +1220,34 @@ window.__ModuleLoader__.load({
       syncHistory: '同步历史',
       syncingHistory: '同步中…',
       historyDone: '已同步',
+      historyUnavailable: '原生 MT5 当前不支持成交历史同步。',
       tradesUnit: ' 笔',
       dealsUnit: ' 条成交',
-      noTrades: '还没有本地成交；连上 EA 后点「同步历史」。',
+      noTrades: '还没有本地成交；原生 MT5 当前不提供成交历史同步。',
     }
 
     const EN = {
       title: 'Tongpin · local desk',
-      subtitle: 'Direct EA connection, data stays on this machine',
+      subtitle: 'Native MT5 gateway, data stays on this machine',
       deskTitle: 'Tongpin desk',
       loading: 'Reading local state…',
-      codePlaceholder: '8-digit code',
-      pair: 'Pair',
-      pairing: 'Submitting…',
-      pairHint: 'Read the 8-digit code on the MT5 EA chart; it expires in 120 seconds.',
-      confirmHint: 'Confirm the origin and account on the MT5 chart, then click Allow.',
+      loginTitle: 'Sign in to broker (native MT5)',
+      loginHint: 'Sign in directly from the desk; no pairing code is needed. The password is sent only to the local native MT5 gateway and is never stored in browser storage or logs.',
+      server: 'Broker server',
+      loadingServers: 'Reading local server mapping…',
+      loginAccount: 'MT5 login',
+      loginPlaceholder: 'MT5 numeric login',
+      loginPassword: 'Broker password',
+      passwordPlaceholder: 'Broker password',
+      loginSubmit: 'Sign in and connect',
+      loggingIn: 'Signing in…',
+      loggedIn: 'Native MT5 connected',
+      badLogin: 'Enter your MT5 numeric login',
+      needPassword: 'Enter your broker password',
+      pickServer: 'Select a broker server',
+      disconnect: 'Disconnect from broker',
+      disconnecting: 'Disconnecting…',
+      openNativePage: 'Open fallback login page (18910)',
       account: 'Account',
       mode: 'Mode',
       demo: 'Demo',
@@ -1275,9 +1326,10 @@ window.__ModuleLoader__.load({
       syncHistory: 'Sync history',
       syncingHistory: 'Syncing…',
       historyDone: 'Synced',
+      historyUnavailable: 'Native MT5 does not support deal history sync yet.',
       tradesUnit: ' trades',
       dealsUnit: ' deals',
-      noTrades: 'No local trades yet; connect the EA and press Sync history.',
+      noTrades: 'No local trades yet; native MT5 does not yet provide deal history sync.',
     }
 
     return {

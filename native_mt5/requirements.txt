@@ -1,0 +1,4 @@
+# bridge/native_mt5 是独立组件（参考 bridge/requirements.txt 的约定），
+# 不要把这些依赖加进同频主服务。
+pycryptodome==4.8.0
+python-dotenv==1.2.4
